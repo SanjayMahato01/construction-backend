@@ -5,5 +5,493 @@ generator client {
 
 datasource db {
   provider = "mongodb"
-  url = env("DATABASE_URL")
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users                 User[]
+  projects              Project[]
+  projectMembers        ProjectMember[]
+  phases                Phase[]
+  milestones            Milestone[]
+  tasks                 Task[]
+  comments              Comment[]
+  contractors           Contractor[]
+  contractorAssignments ContractorAssignment[]
+  inventoryItems        InventoryItem[]
+  materialRequests      MaterialRequest[]
+  allocations           Allocation[]
+  approvals             Approval[]
+  invoices              Invoice[]
+  expenses              Expense[]
+  documents             Document[]
+  notifications         Notification[]
+  activityLogs          ActivityLog[]
+
+  @@index([createdAt])
+}
+
+// ========== USERS ==========
+enum Role {
+  SUPER_ADMIN
+  ORG_ADMIN
+  PROJECT_MANAGER
+  SITE_ENGINEER
+  CONTRACTOR
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_STATUS_CHANGED
+  TASK_COMMENT_ADDED
+  MILESTONE_DUE_SOON
+  MILESTONE_COMPLETED
+  PHASE_COMPLETED
+  MATERIAL_REQUEST_SUBMITTED
+  MATERIAL_REQUEST_APPROVED
+  MATERIAL_REQUEST_REJECTED
+  ALLOCATION_CREATED
+  APPROVAL_REQUIRED
+  APPROVAL_COMPLETED
+  INVOICE_SUBMITTED
+  INVOICE_APPROVED
+  INVOICE_REJECTED
+  EXPENSE_APPROVED
+  CONTRACTOR_ASSIGNED
+  PROJECT_MEMBER_ADDED
+  DOCUMENT_UPLOADED
+  MENTION
+}
+
+enum AuditAction {
+  // Project related
+  PROJECT_CREATED
+  PROJECT_UPDATED
+  PROJECT_STATUS_CHANGED
+  PROJECT_DELETED
+
+  // Task related
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_STATUS_CHANGED
+  TASK_ASSIGNED
+  TASK_DELETED
+
+  // Material/inventory related
+  MATERIAL_REQUEST_CREATED
+  MATERIAL_REQUEST_APPROVED
+  MATERIAL_REQUEST_REJECTED
+  ALLOCATION_CREATED
+  INVENTORY_UPDATED
+
+  // Approval related
+  APPROVAL_SUBMITTED
+  APPROVAL_APPROVED
+  APPROVAL_REJECTED
+
+  // Invoice/expense related
+  INVOICE_SUBMITTED
+  INVOICE_APPROVED
+  INVOICE_REJECTED
+  EXPENSE_CREATED
+  EXPENSE_APPROVED
+
+  // Member/contractor related
+  MEMBER_ADDED
+  MEMBER_REMOVED
+  CONTRACTOR_ASSIGNED
+  CONTRACTOR_REMOVED
+
+  // Document related
+  DOCUMENT_UPLOADED
+  DOCUMENT_DELETED
+
+  // Authentication/system
+  USER_LOGIN
+  USER_LOGOUT
+  USER_CREATED
+  USER_ROLE_CHANGED
+}
+
+model User {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  name           String
+  email          String
+  passwordHash   String
+  role           Role     @default(SITE_ENGINEER)
+  status         String   @default("active")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  projectMemberships ProjectMember[]
+  managedProjects    Project[]         @relation("ProjectManager")
+  comments           Comment[]
+  materialRequests   MaterialRequest[] @relation("RequestedBy")
+  approvals          Approval[]        @relation("Reviewer")
+  expenses           Expense[]         @relation("CreatedBy")
+  documents          Document[]        @relation("UploadedBy")
+  notifications      Notification[]
+  activityLogs       ActivityLog[]     @relation("Actor")
+
+  @@unique([organizationId, email])
+  @@index([organizationId, status])
+  @@index([organizationId, role])
+}
+
+// ========== PROJECTS ==========
+model Project {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId  String    @db.ObjectId
+  name            String
+  location        String?
+  description     String?
+  budget          Float?
+  startDate       DateTime?
+  expectedEndDate DateTime?
+  status          String    @default("active")
+  managerId       String?   @db.ObjectId
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  manager      User?        @relation("ProjectManager", fields: [managerId], references: [id])
+
+  members               ProjectMember[]
+  phases                Phase[]
+  milestones            Milestone[]
+  tasks                 Task[]
+  comments              Comment[]
+  contractorAssignments ContractorAssignment[]
+  materialRequests      MaterialRequest[]
+  allocations           Allocation[]
+  invoices              Invoice[]
+  expenses              Expense[]
+  documents             Document[]
+
+  @@index([organizationId, status, createdAt])
+}
+
+// ========== PROJECT MEMBERS ==========
+model ProjectMember {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  userId         String   @db.ObjectId
+  projectRole    String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId])
+  @@index([organizationId, userId])
+}
+
+// ========== PHASES ==========
+model Phase {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  name           String
+  sequence       Int
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+
+  milestones Milestone[]
+
+  @@index([organizationId, projectId, sequence])
+}
+
+// ========== MILESTONES ==========
+model Milestone {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String    @db.ObjectId
+  projectId      String    @db.ObjectId
+  phaseId        String?   @db.ObjectId
+  title          String
+  dueDate        DateTime?
+  status         String    @default("pending")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  phase        Phase?       @relation(fields: [phaseId], references: [id])
+
+  @@index([organizationId, projectId, status])
+}
+
+// ========== TASKS ==========
+model Task {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String    @db.ObjectId
+  projectId      String    @db.ObjectId
+  title          String
+  description    String?
+  status         String    @default("todo")
+  priority       String    @default("medium")
+  dueDate        DateTime?
+  assigneeIds    String[]  @db.ObjectId
+  dependencyIds  String[]  @db.ObjectId
+  version        Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+
+  comments Comment[]
+
+  @@index([organizationId, projectId, status, dueDate])
+}
+
+// ========== COMMENTS ==========
+model Comment {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  taskId         String   @db.ObjectId
+  authorId       String   @db.ObjectId
+  body           String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  task         Task         @relation(fields: [taskId], references: [id])
+  author       User         @relation(fields: [authorId], references: [id])
+
+  @@index([taskId, createdAt])
+}
+
+// ========== CONTRACTORS ==========
+model Contractor {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  name           String
+  contact        String?
+  company        String?
+  status         String   @default("active")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  assignments ContractorAssignment[]
+  invoices    Invoice[]
+
+  @@index([organizationId, name])
+}
+
+// ========== CONTRACTOR ASSIGNMENTS ==========
+model ContractorAssignment {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  contractorId   String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  taskIds        String[] @db.ObjectId
+  agreedCost     Float?
+  progress       Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  contractor   Contractor   @relation(fields: [contractorId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+
+  @@index([organizationId, contractorId])
+  @@index([organizationId, projectId])
+}
+
+// ========== INVENTORY ITEMS ==========
+model InventoryItem {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId    String   @db.ObjectId
+  name              String
+  unit              String
+  totalQuantity     Float    @default(0)
+  availableQuantity Float    @default(0)
+  reservedQuantity  Float    @default(0)
+  consumedQuantity  Float    @default(0)
+  version           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  materialRequests MaterialRequest[]
+  allocations      Allocation[]
+
+  @@index([organizationId, name])
+}
+
+// ========== MATERIAL REQUESTS ==========
+model MaterialRequest {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId    String   @db.ObjectId
+  projectId         String   @db.ObjectId
+  itemId            String   @db.ObjectId
+  requestedBy       String   @db.ObjectId
+  requestedQuantity Float
+  status            String   @default("pending")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  project      Project       @relation(fields: [projectId], references: [id])
+  item         InventoryItem @relation(fields: [itemId], references: [id])
+  requester    User          @relation("RequestedBy", fields: [requestedBy], references: [id])
+
+  allocation Allocation?
+
+  @@index([organizationId, status, createdAt])
+}
+
+// ========== ALLOCATIONS ==========
+model Allocation {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  requestId      String   @unique @db.ObjectId
+  itemId         String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  quantity       Float
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id])
+  request      MaterialRequest @relation(fields: [requestId], references: [id])
+  item         InventoryItem   @relation(fields: [itemId], references: [id])
+  project      Project         @relation(fields: [projectId], references: [id])
+
+  @@index([organizationId, status])
+}
+
+// ========== APPROVALS ==========
+model Approval {
+  id             String    @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String    @db.ObjectId
+  resourceType   String
+  resourceId     String    @db.ObjectId
+  stage          String
+  status         String    @default("pending")
+  reviewerId     String?   @db.ObjectId
+  comments       String?
+  reviewedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  reviewer     User?        @relation("Reviewer", fields: [reviewerId], references: [id])
+
+  @@index([organizationId, resourceType, resourceId])
+  @@index([organizationId, status, createdAt])
+}
+
+// ========== INVOICES ==========
+model Invoice {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  contractorId   String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  amount         Float
+  documentId     String?  @db.ObjectId
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  contractor   Contractor   @relation(fields: [contractorId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, contractorId])
+}
+
+// ========== EXPENSES ==========
+model Expense {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  projectId      String   @db.ObjectId
+  category       String
+  amount         Float
+  sourceType     String?
+  sourceId       String?  @db.ObjectId
+  createdBy      String   @db.ObjectId
+  date           DateTime
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  creator      User         @relation("CreatedBy", fields: [createdBy], references: [id])
+
+  @@index([organizationId, projectId, date])
+}
+
+// ========== DOCUMENTS ==========
+model Document {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String   @db.ObjectId
+  projectId      String?  @db.ObjectId
+  uploadedBy     String   @db.ObjectId
+  filename       String
+  mimeType       String
+  size           Int
+  storageKey     String
+  category       String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  project      Project?     @relation(fields: [projectId], references: [id])
+  uploader     User         @relation("UploadedBy", fields: [uploadedBy], references: [id])
+
+  @@index([organizationId, projectId])
+  @@index([organizationId, category])
+}
+
+// ========== NOTIFICATIONS ==========
+model Notification {
+  id             String           @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String           @db.ObjectId
+  userId         String           @db.ObjectId
+  type           NotificationType
+  title          String
+  readAt         DateTime?
+  resourceType   String?
+  resourceId     String?          @db.ObjectId
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([userId, readAt, createdAt])
+}
+
+// ========== ACTIVITY LOGS ==========
+model ActivityLog {
+  id             String      @id @default(auto()) @map("_id") @db.ObjectId
+  organizationId String      @db.ObjectId
+  actorId        String      @db.ObjectId
+  action         AuditAction
+  resourceType   String
+  resourceId     String      @db.ObjectId
+  metadata       Json?
+  createdAt      DateTime    @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  actor        User         @relation("Actor", fields: [actorId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, resourceType, resourceId])
 }
