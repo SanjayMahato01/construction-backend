@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import morgan from 'morgan';
 import cors from 'cors';
 import { connectDB } from "./config/connectDB";
+import authRoutes from './routes/auth.routes';
 
 const app: Express = express();
 
@@ -13,12 +14,14 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
 
-// ========== ADD MIDDLEWARE HERE ==========
+// ==========  MIDDLEWARE  ==========
 
-// ========== ADD ROUTES HERE ==========
+// ==========  ROUTES  ==========
 app.get('/', (req: Request, res: Response) => {
-  res.send('Hello World!');
+  res.send('Construction API is Working...');
 });
+
+app.use('/api/auth', authRoutes);
 
 // 404 catch-all — keep last, after all routes
 app.use((req: Request, res: Response) => {
@@ -35,7 +38,7 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 
 async function start() {
   await connectDB();
-  const port = Number(process.env.PORT) || 3000;
+  const port = Number(process.env.PORT) || 5000;
   app.listen(port, () => {
     console.log(`Server running on http://localhost:${port}`);
   });
