@@ -2,15 +2,25 @@ import { type Request, type Response, type NextFunction } from 'express';
 import { verifyToken } from '../utils/jwt';
 import { Role } from '../constants/role';
 
+const COOKIE_NAME = 'token';
+
 /** Requires a valid Bearer token. Sets req.user. */
 export function authGuard(req: Request, res: Response, next: NextFunction) {
   try {
+    // 1) Prefer the httpOnly cookie set at login
+    const cookieToken = req.cookies?.[COOKIE_NAME] as string | undefined;
+
+    // 2) Fallback: Bearer header (useful for server-to-server / mobile)
     const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) {
+    const bearerToken = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
+
+    const token = cookieToken ?? bearerToken;
+
+    if (!token) {
       return res.status(401).json({ error: 'Missing token' });
     }
 
-    const payload = verifyToken(header.slice(7));
+    const payload = verifyToken(token);
     req.user = payload;
     next();
   } catch (err: any) {

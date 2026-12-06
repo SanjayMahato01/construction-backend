@@ -49,6 +49,7 @@ export const AuditAction = {
   USER_ROLE_CHANGED: 'USER_ROLE_CHANGED',
   USER_IMPERSONATED: 'USER_IMPERSONATED',
   USER_IMPERSONATION_STOPPED: 'USER_IMPERSONATION_STOPPED',
+  ORGANIZATION_DELETED: 'ORGANIZATION_DELETED',
 } as const;
 
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];

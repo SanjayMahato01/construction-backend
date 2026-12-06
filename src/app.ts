@@ -5,10 +5,17 @@ import morgan from 'morgan';
 import cors from 'cors';
 import { connectDB } from "./config/connectDB";
 import authRoutes from './routes/auth.routes';
+import superAdminOrgRoutes from './routes/superadmin.organization.routes';
+import userRoutes from './routes/user.routes';
 
 const app: Express = express();
 
-app.use(cors());
+app.use(
+  cors({
+    origin: process.env.FRONTEND_URL,
+    credentials: true,
+  })
+);
 app.use(morgan('combined'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -22,7 +29,8 @@ app.get('/', (req: Request, res: Response) => {
 });
 
 app.use('/api/auth', authRoutes);
-
+app.use('/api/superadmin/organizations', superAdminOrgRoutes);
+app.use('/api/users', userRoutes);
 // 404 catch-all — keep last, after all routes
 app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });

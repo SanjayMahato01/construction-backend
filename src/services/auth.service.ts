@@ -162,7 +162,9 @@ export async function logoutUser(input: {
 
 // ─── Profile ─────────────────────────────────────────────────────────
 export async function getProfile(userId: string) {
-  return prisma.user.findUnique({
+ 
+ console.log(`Fetching profile for user: ${userId}`);
+ return prisma.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
