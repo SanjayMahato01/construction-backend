@@ -32,6 +32,7 @@ model Organization {
   documents             Document[]
   notifications         Notification[]
   activityLogs          ActivityLog[]
+  
 
   @@index([createdAt])
 }
@@ -98,6 +99,7 @@ enum AuditAction {
   INVOICE_SUBMITTED
   INVOICE_APPROVED
   INVOICE_REJECTED
+  INVOICE_PAID
   EXPENSE_CREATED
   EXPENSE_APPROVED
 
@@ -143,6 +145,7 @@ model User {
   documents          Document[]        @relation("UploadedBy")
   notifications      Notification[]
   activityLogs       ActivityLog[]     @relation("Actor")
+  contractor         Contractor?
 
   @@index([organizationId, status])
   @@index([organizationId, role])
@@ -282,6 +285,7 @@ model Comment {
 model Contractor {
   id             String   @id @default(auto()) @map("_id") @db.ObjectId
   organizationId String   @db.ObjectId
+  userId         String?  @unique @db.ObjectId // ← link to User
   name           String
   contact        String?
   company        String?
@@ -290,6 +294,7 @@ model Contractor {
   updatedAt      DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id])
 
   assignments ContractorAssignment[]
   invoices    Invoice[]

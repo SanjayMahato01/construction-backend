@@ -154,42 +154,47 @@ export interface CreateUserInput {
 export async function createUser(input: CreateUserInput) {
   const { caller, data } = input;
 
-  // 1. Policy check
-  if (!canCreateRole(caller.role, data.role)) {
-    throw new Error('FORBIDDEN_ROLE');
-  }
-
-  // 2. Validate inputs
+  if (!canCreateRole(caller.role, data.role)) throw new Error('FORBIDDEN_ROLE');
   if (!data.name?.trim()) throw new Error('NAME_REQUIRED');
   if (!data.email?.trim()) throw new Error('EMAIL_REQUIRED');
-  if (!data.password || data.password.length < 8) {
-    throw new Error('PASSWORD_TOO_SHORT');
-  }
+  if (!data.password || data.password.length < 8) throw new Error('PASSWORD_TOO_SHORT');
 
-  // 3. Email uniqueness
-  const existing = await prisma.user.findUnique({
-    where: { email: data.email.toLowerCase().trim() },
-  });
+  const email = data.email.toLowerCase().trim();
+  const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new Error('EMAIL_IN_USE');
 
-  // 4. Create
-  const created = await prisma.user.create({
-    data: {
-      organizationId: caller.organizationId, // always the caller's org
-      name: data.name.trim(),
-      email: data.email.toLowerCase().trim(),
-      passwordHash: await hashPassword(data.password),
-      role: data.role,
-      status: data.status ?? 'active',
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      status: true,
-      createdAt: true,
-    },
+  const passwordHash = await hashPassword(data.password);
+
+  // ── Transactional create: User (+ Contractor profile if role is CONTRACTOR) ──
+  const result = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        organizationId: caller.organizationId,
+        name: data.name.trim(),
+        email,
+        passwordHash,
+        role: data.role,
+        status: data.status ?? 'active',
+      },
+      select: { id: true, name: true, email: true, role: true, status: true, createdAt: true },
+    });
+
+    let contractor: { id: string } | null = null;
+
+    if (data.role === Role.CONTRACTOR) {
+      // 1:1 — profile name defaults to user name; user can be edited later
+      contractor = await tx.contractor.create({
+        data: {
+          organizationId: caller.organizationId,
+          userId: user.id,
+          name: user.name,
+          status: 'active',
+        },
+        select: { id: true },
+      });
+    }
+
+    return { user, contractor };
   });
 
   await logActivity({
@@ -197,11 +202,15 @@ export async function createUser(input: CreateUserInput) {
     actorId: caller.userId,
     action: AuditAction.USER_CREATED,
     resourceType: 'User',
-    resourceId: created.id,
-    metadata: { email: created.email, role: created.role },
+    resourceId: result.user.id,
+    metadata: {
+      email: result.user.email,
+      role: result.user.role,
+      contractorId: result.contractor?.id,
+    },
   });
 
-  return created;
+  return result.user;
 }
 
 // ─── Update user role (optional but useful) ──────────────────────────

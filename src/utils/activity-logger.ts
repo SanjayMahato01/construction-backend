@@ -1,5 +1,6 @@
 import type { AuditAction } from '../constants/audit-actions';
 import { prisma, Prisma } from '../lib/prisma';
+import { getIO, rooms } from '../config/socket';
 
 export type LogActivityInput = {
   /** Org the action belongs to (required — every ActivityLog is org-scoped) */
@@ -27,12 +28,20 @@ export type LogActivityInput = {
   tx?: Prisma.TransactionClient;
 };
 
+function initials(name: string) {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+}
 
 export async function logActivity(input: LogActivityInput): Promise<void> {
   const client = input.tx ?? prisma;
 
   try {
-    await client.activityLog.create({
+    const row = await client.activityLog.create({
       data: {
         organizationId: input.organizationId,
         actorId: input.actorId,
@@ -41,7 +50,45 @@ export async function logActivity(input: LogActivityInput): Promise<void> {
         resourceId: input.resourceId,
         metadata: input.metadata ?? {},
       },
+      select: {
+        id: true,
+        action: true,
+        resourceType: true,
+        resourceId: true,
+        metadata: true,
+        createdAt: true,
+        organizationId: true,
+        actor: { select: { id: true, name: true } },
+      },
     });
+
+    // ── Live socket emit (fire-and-forget) ───────────────────────
+    // Skip when a `tx` is passed: the transaction may still roll back,
+    // so emitting here could push a "ghost" row to clients. The caller
+    // can emit after commit if live updates are needed for that path.
+    if (!input.tx) {
+      try {
+        const actorName = row.actor?.name ?? 'Unknown';
+        const meta = (row.metadata as Record<string, any> | null) ?? {};
+
+        getIO().to(rooms.org(row.organizationId)).emit('activity:new', {
+          id: row.id,
+          action: row.action,
+          actorId: row.actor?.id ?? '',
+          actorName,
+          actorAvatar: initials(actorName),
+          resourceId: row.resourceId,
+          resourceLabel: meta.label ?? meta.name ?? row.resourceType,
+          resourceType: row.resourceType,
+          metadata: row.metadata,
+          createdAt: row.createdAt,
+          organizationId: row.organizationId,
+        });
+      } catch (emitErr) {
+        // socket not initialized / disconnected — never break the write
+        console.error('[activity-log] emit skipped', emitErr);
+      }
+    }
   } catch (err) {
     console.error('[activity-log] failed to write', {
       action: input.action,

@@ -161,7 +161,7 @@ async function main() {
   });
   console.log(`👑 Super admin: ${superAdmin.email}`);
   console.log('⏳ Please wait, this may take a moment...');
-  
+
   // ─── 3. Per-org data ─────────────────────────────────────────────
   const allProjects: any[] = [];
   const allTasks: any[] = [];
@@ -169,9 +169,8 @@ async function main() {
   const allMaterials: any[] = [];
   const allContractorUsers: any[] = [];
 
-  // 3 orgs × (1 org admin + 2 PM + 4 engineers + 1 contractor user) = 24 users
-  // Wait — spec says 20 users. So: 3 × (1 + 2 + 3 + 1) = 21, minus 1 → adjust.
-  // Use: org0 has 7 users, org1 has 6, org2 has 6 → 19 + SA = 20 users ✅
+  // 3 orgs × (1 org admin + 2 PM + N engineers + 1 contractor user)
+  // org0: 7 users, org1: 6, org2: 6 → 19 + SA = 20 users
   const usersPerOrg = [7, 6, 6];
 
   for (let oi = 0; oi < orgs.length; oi++) {
@@ -182,7 +181,6 @@ async function main() {
     // ── Users ──────────────────────────────────────────────────────
     const orgUsers = [];
     for (let i = 0; i < userCount; i++) {
-      // role distribution: first org_admin, next 2 PM, then engineers, last 1 contractor user
       let role: Role;
       if (i === 0) role = Role.ORG_ADMIN;
       else if (i <= 2) role = Role.PROJECT_MANAGER;
@@ -215,10 +213,15 @@ async function main() {
     const contractorUsers = orgUsers.filter((u) => u.role === Role.CONTRACTOR);
     allContractorUsers.push(...contractorUsers);
 
-    // ── Contractors (~7 per org = 20 total) ────────────────────────
+    // ── Contractors (~8/6/6 per org) ───────────────────────────────
+    // NOTE: requires `Contractor.userId String? @unique @db.ObjectId`
+    // in the Prisma schema. Run `npx prisma generate` after adding it.
     const contractorCount = oi === 0 ? 8 : 6;
     const orgContractors = [];
+
     for (let i = 0; i < contractorCount; i++) {
+      // First contractor in each org is a placeholder that will be linked
+      // to the CONTRACTOR user right after this loop.
       const c = await prisma.contractor.create({
         data: {
           organizationId: org.id,
@@ -233,7 +236,28 @@ async function main() {
       allContractors.push(c);
     }
 
-    // ── Materials (~17 per org = 50 total) ─────────────────────────
+    // ── LINK contractor users to their Contractor profile ─────────
+    // Each CONTRACTOR user in this org gets exactly one Contractor row.
+    // We link from the pool we just created — one per contractor user.
+    for (let i = 0; i < contractorUsers.length; i++) {
+      const user = contractorUsers[i];
+      const profile = orgContractors[i];
+      if (!profile) continue;
+
+      await prisma.contractor.update({
+        where: { id: profile.id },
+        data: {
+          userId: user.id,
+          name: user.name,
+          contact: profile.contact, // keep the phone, override the display name
+        },
+      });
+      // reflect in our local cache so downstream code sees the linked row
+      profile.userId = user.id;
+      profile.name = user.name;
+    }
+
+    // ── Materials (~18/16/16 per org = 50 total) ───────────────────
     const materialsCount = oi === 0 ? 18 : 16;
     const orgMaterials = [];
     for (let i = 0; i < materialsCount; i++) {
@@ -295,7 +319,6 @@ async function main() {
       }
 
       // Phases + milestones
-      const phases = [];
       for (let p = 0; p < PHASE_NAMES.length; p++) {
         const phase = await prisma.phase.create({
           data: {
@@ -306,9 +329,8 @@ async function main() {
             status: p < 2 ? 'completed' : p === 2 ? 'in_progress' : 'pending',
           },
         });
-        phases.push(phase);
 
-        const milestone = await prisma.milestone.create({
+        await prisma.milestone.create({
           data: {
             organizationId: org.id,
             projectId: project.id,
@@ -399,8 +421,7 @@ async function main() {
       }
     }
 
-    // ── Tasks: 100 total across all orgs ───────────────────────────
-    // Distribute: org0: 40, org1: 30, org2: 30
+    // ── Tasks: 100 total across all orgs (40/30/30) ────────────────
     const taskCount = oi === 0 ? 40 : 30;
     for (let t = 0; t < taskCount; t++) {
       const project = pick(orgProjects);
@@ -425,7 +446,6 @@ async function main() {
       });
       allTasks.push(task);
 
-      // Comment
       if (t % 3 === 0) {
         await prisma.comment.create({
           data: {
@@ -438,7 +458,6 @@ async function main() {
         });
       }
 
-      // Notification
       await prisma.notification.create({
         data: {
           organizationId: org.id,
@@ -452,7 +471,7 @@ async function main() {
       });
     }
 
-    // ── Approvals (~10 per org = 30) ───────────────────────────────
+    // ── Approvals (~12/9/9 per org = 30) ───────────────────────────
     const approvalCount = oi === 0 ? 12 : 9;
     for (let a = 0; a < approvalCount; a++) {
       const project = pick(orgProjects);
@@ -501,6 +520,7 @@ async function main() {
     projects: await prisma.project.count(),
     tasks: await prisma.task.count(),
     contractors: await prisma.contractor.count(),
+    linkedContractors: await prisma.contractor.count({ where: { userId: { not: null } } }),
     materials: await prisma.inventoryItem.count(),
     approvals: await prisma.approval.count(),
     notifications: await prisma.notification.count(),
@@ -516,7 +536,8 @@ async function main() {
   console.log(`   org admin:   orgadmin.1@acme.demo / ${PWD.ORG_ADMIN}`);
   console.log(`   pm:          projectmanager.1@acme.demo / ${PWD.PM}`);
   console.log(`   engineer:    siteengineer.1@acme.demo / ${PWD.ENGINEER}`);
-  console.log(`   contractor:  contractor.1@acme.demo / ${PWD.CONTRACTOR}`);
+  console.log(`   contractor:  contractor.7@acme.demo / ${PWD.CONTRACTOR}`);
+  console.log('                (each org\'s contractor user is linked to its first Contractor profile)');
 }
 
 main()

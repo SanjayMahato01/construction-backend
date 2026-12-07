@@ -16,6 +16,12 @@ import userRoutes from './routes/user.routes';
 import inventoryRoutes from './routes/inventory.routes';
 import { initSocket } from './config/socket';  
 import projectRoutes from './routes/project.routes';
+import contractorRoutes from './routes/contractor.routes';
+import taskRoutes from './routes/task.routes';
+import invoiceRoutes from "./routes/invoice.routes";
+import expenseRoutes from "./routes/expense.route";
+import activityRoutes from "./routes/activity.route";
+import notificationRoutes from "./routes/notification.route";
 
 const app: Express = express();
 
@@ -40,6 +46,16 @@ app.use('/api/superadmin/organizations', superAdminOrgRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/projects', projectRoutes);
+app.use('/api/contractors', contractorRoutes);
+
+app.use("/api/expenses", expenseRoutes);
+app.use('/api/tasks', taskRoutes);
+app.use("/api/activity",activityRoutes)
+
+app.use("/api/invoices", invoiceRoutes);
+
+
+app.use("/api/notifications", notificationRoutes);
 // 404 catch-all
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });
