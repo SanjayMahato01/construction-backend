@@ -1,3 +1,4 @@
+// src/services/inventory.service.ts
 import { prisma, Prisma } from '../lib/prisma';
 import { Role } from '../constants/role';
 import { AuditAction } from '../constants/audit-actions';
@@ -17,6 +18,37 @@ function assertCanApprove(role: Role) {
 function assertCanEditInventory(role: Role) {
   const allowed: Role[] = [Role.SUPER_ADMIN, Role.ORG_ADMIN, Role.PROJECT_MANAGER];
   if (!allowed.includes(role)) throw new Error('FORBIDDEN');
+}
+
+// ─── Shared emit helpers ─────────────────────────────────────────────
+function emitDashboardUpdate(organizationId: string, reason: string, extra?: Record<string, any>) {
+  try {
+    getIO()
+      .to(rooms.org(organizationId))
+      .emit(SOCKET_EVENTS.DASHBOARD_UPDATED, {
+        reason,
+        at: new Date().toISOString(),
+        ...extra,
+      });
+  } catch (err) {
+    console.warn('[inventory.service] dashboard emit failed', err);
+  }
+}
+
+function emitNotification(recipientIds: string[], payload: {
+  type: string;
+  title: string;
+  resourceId: string;
+  resourceType?: string;
+}) {
+  try {
+    const io = getIO();
+    recipientIds.forEach((uid) => {
+      io.to(rooms.user(uid)).emit(SOCKET_EVENTS.NOTIFICATION_NEW, payload);
+    });
+  } catch (err) {
+    console.warn('[inventory.service] notification emit failed', err);
+  }
 }
 
 // ─── List inventory items ────────────────────────────────────────────
@@ -93,13 +125,18 @@ export async function createInventoryItem(input: {
     },
   });
 
-  // 🔴 Real-time: broadcast to the whole org
+  // Real-time: broadcast item creation to the org
   getIO()
     .to(rooms.org(input.caller.organizationId))
     .emit(SOCKET_EVENTS.INVENTORY_CREATED, {
       organizationId: input.caller.organizationId,
       item,
     });
+
+  // Dashboard aggregates changed (inventory count)
+  emitDashboardUpdate(input.caller.organizationId, 'inventory_created', {
+    itemId: item.id,
+  });
 
   return item;
 }
@@ -171,7 +208,6 @@ export async function createMaterialRequest(input: {
     requestedQuantity: number;
   };
 }) {
-  // ANY authenticated user can request — no role check
   if (input.data.requestedQuantity <= 0) throw new Error('INVALID_QUANTITY');
 
   const [item, project] = await Promise.all([
@@ -207,7 +243,7 @@ export async function createMaterialRequest(input: {
     },
   });
 
-  // Notify all approvers (ORG_ADMIN + PROJECT_MANAGER) of this org
+  // Notify approvers (ORG_ADMIN + PROJECT_MANAGER) of this org
   const approvers = await prisma.user.findMany({
     where: {
       organizationId: input.caller.organizationId,
@@ -232,7 +268,6 @@ export async function createMaterialRequest(input: {
     )
   );
 
-  // ── Real-time events ─────────────────────────────────────────────
   const io = getIO();
   const payload = {
     id: request.id,
@@ -248,26 +283,31 @@ export async function createMaterialRequest(input: {
     createdAt: request.createdAt,
   };
 
-  // to the whole org (so approvers see it appear instantly)
+  // Org + project rooms
   io.to(rooms.org(input.caller.organizationId)).emit(
     SOCKET_EVENTS.MATERIAL_REQUEST_CREATED,
     payload,
   );
-  console.log("[EMIT] MATERIAL_REQUEST_CREATED → org:", input.caller.organizationId,
-            "project:", input.data.projectId,
-            "sockets in org room:", io.sockets.adapter.rooms.get(rooms.org(input.caller.organizationId))?.size ?? 0);
-  // to the project room too, if anyone's watching
   io.to(rooms.project(input.data.projectId)).emit(
     SOCKET_EVENTS.MATERIAL_REQUEST_CREATED,
     payload,
   );
-  // to each approver's personal room
-  approvers.forEach((a) => {
-    io.to(rooms.user(a.id)).emit(SOCKET_EVENTS.NOTIFICATION_NEW, {
+
+  // Per-approver notification
+  emitNotification(
+    approvers.map((a) => a.id),
+    {
       type: 'MATERIAL_REQUEST_SUBMITTED',
       title: `New material request: ${request.item.name}`,
       resourceId: request.id,
-    });
+      resourceType: 'MaterialRequest',
+    }
+  );
+
+  // Dashboard aggregates (pending requests count)
+  emitDashboardUpdate(input.caller.organizationId, 'material_request_created', {
+    requestId: request.id,
+    projectId: request.projectId,
   });
 
   return payload;
@@ -295,7 +335,6 @@ export async function reviewMaterialRequest(input: {
   const newStatus = input.action === 'approve' ? 'approved' : 'rejected';
 
   const result = await prisma.$transaction(async (tx) => {
-    // Re-read item inside tx for correct stock
     const item = await tx.inventoryItem.findUnique({
       where: { id: request.itemId },
     });
@@ -305,7 +344,6 @@ export async function reviewMaterialRequest(input: {
       if (item.availableQuantity < request.requestedQuantity) {
         throw new Error('INSUFFICIENT_STOCK');
       }
-      // Conditional update prevents race: only decrement if enough stock
       const updated = await tx.inventoryItem.updateMany({
         where: {
           id: item.id,
@@ -365,7 +403,6 @@ export async function reviewMaterialRequest(input: {
     metadata: { itemName: request.item.name, quantity: request.requestedQuantity },
   });
 
-  // ── Real-time events ─────────────────────────────────────────────
   const io = getIO();
   const updatePayload = {
     id: request.id,
@@ -385,16 +422,19 @@ export async function reviewMaterialRequest(input: {
     SOCKET_EVENTS.MATERIAL_REQUEST_UPDATED,
     updatePayload,
   );
-  io.to(rooms.user(request.requester.id)).emit(SOCKET_EVENTS.NOTIFICATION_NEW, {
+
+  // Notify requester
+  emitNotification([request.requester.id], {
     type:
       input.action === 'approve'
         ? 'MATERIAL_REQUEST_APPROVED'
         : 'MATERIAL_REQUEST_REJECTED',
     title: `Your request was ${newStatus}`,
     resourceId: request.id,
+    resourceType: 'MaterialRequest',
   });
 
-  // If approved, inventory changed — broadcast so stock views refresh
+  // Inventory changed if approved
   if (input.action === 'approve') {
     io.to(rooms.org(input.caller.organizationId)).emit(
       SOCKET_EVENTS.INVENTORY_UPDATED,
@@ -402,9 +442,17 @@ export async function reviewMaterialRequest(input: {
     );
   }
 
+  // Dashboard aggregates (pending requests count changed either way)
+  emitDashboardUpdate(input.caller.organizationId, 'material_request_reviewed', {
+    requestId: request.id,
+    projectId: request.projectId,
+    status: newStatus,
+  });
+
   return { id: request.id, status: newStatus };
 }
 
+// ─── Update inventory item ───────────────────────────────────────────
 function assertAdmin(role: Role) {
   const allowed: Role[] = [
     Role.SUPER_ADMIN,
@@ -433,7 +481,6 @@ export async function updateInventoryItem(input: {
   });
   if (!existing) throw new Error('ITEM_NOT_FOUND');
 
-  // Validate any provided quantities
   if (input.data.totalQuantity !== undefined && input.data.totalQuantity < 0)
     throw new Error('INVALID_QUANTITY');
   if (input.data.availableQuantity !== undefined && input.data.availableQuantity < 0)
@@ -477,5 +524,57 @@ export async function updateInventoryItem(input: {
       },
     });
 
+  // Dashboard aggregates (inventory stats / low stock)
+  emitDashboardUpdate(input.caller.organizationId, 'inventory_updated', {
+    itemId: updated.id,
+  });
+
   return updated;
+}
+
+// ─── Delete inventory item ───────────────────────────────────────────
+export async function deleteInventoryItem(input: {
+  caller: Caller;
+  itemId: string;
+}) {
+  assertAdmin(input.caller.role);
+
+  const existing = await prisma.inventoryItem.findFirst({
+    where: { id: input.itemId, organizationId: input.caller.organizationId },
+  });
+  if (!existing) throw new Error('ITEM_NOT_FOUND');
+
+  // Guard: don't delete items that have active allocations/requests
+  const [allocCount, reqCount] = await Promise.all([
+    prisma.allocation.count({ where: { itemId: input.itemId } }),
+    prisma.materialRequest.count({
+      where: { itemId: input.itemId, status: 'pending' },
+    }),
+  ]);
+  if (allocCount > 0 || reqCount > 0) {
+    throw new Error('ITEM_IN_USE');
+  }
+
+  await prisma.inventoryItem.delete({ where: { id: input.itemId } });
+
+  await logActivity({
+    organizationId: input.caller.organizationId,
+    actorId: input.caller.userId,
+    action: AuditAction.INVENTORY_UPDATED, // no dedicated DELETE enum — reuse
+    resourceType: 'InventoryItem',
+    resourceId: existing.id,
+    metadata: { name: existing.name, deleted: true },
+  });
+
+  getIO()
+    .to(rooms.org(input.caller.organizationId))
+    .emit(SOCKET_EVENTS.INVENTORY_DELETED, {
+      itemId: existing.id,
+    });
+
+  emitDashboardUpdate(input.caller.organizationId, 'inventory_deleted', {
+    itemId: existing.id,
+  });
+
+  return { ok: true };
 }

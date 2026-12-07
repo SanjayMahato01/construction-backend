@@ -22,6 +22,7 @@ import invoiceRoutes from "./routes/invoice.routes";
 import expenseRoutes from "./routes/expense.route";
 import activityRoutes from "./routes/activity.route";
 import notificationRoutes from "./routes/notification.route";
+import dashboardRoutes from './routes/dashboard.routes';
 
 const app: Express = express();
 
@@ -56,6 +57,7 @@ app.use("/api/invoices", invoiceRoutes);
 
 
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/dashboard", dashboardRoutes);
 // 404 catch-all
 app.use((_req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });

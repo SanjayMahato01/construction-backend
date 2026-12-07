@@ -26,7 +26,8 @@ router.patch(
     Role.SUPER_ADMIN,
     Role.ORG_ADMIN,
     Role.PROJECT_MANAGER,
-    Role.SITE_ENGINEER
+    Role.SITE_ENGINEER,
+    Role.CONTRACTOR
   ),
   c.updateTaskStatus
 );
